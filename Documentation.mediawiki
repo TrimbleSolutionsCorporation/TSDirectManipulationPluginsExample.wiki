@@ -13,7 +13,54 @@
 </ul>
 <p>These three aspects of the creation feature are shown in the code example below:</p>
 <p><br /></p>
+<strong>Example 1</strong>
+<source lang="C#">
+namespace MyPluginNamespace
+{
+    // Any using directives.
 
+    [Plugin(MyPluginName)]
+    [PluginUserInterface("MyPlugin.MyUserInterface")]
+    public sealed class MyPlugin : PluginBase
+    {
+        // Private fields.
+ 
+        public const string MyPluginName = "MyPluginExample";
+ 
+        // Constructors, properties and methods.
+    }
+}
+</source>
+<strong>Example 1 continued</strong>
+<source lang="C#">
+namespace MyPluginFeatures
+{
+    // Any other using directives.
+ 
+    using MyPluginNamespace;
+    using Tekla.Structures.Plugins.DirectManipulation.Core.Features;
+ 
+    public sealed class MyPluginCreationFeature : PluginCreationFeatureBase
+    {
+        // Private fields.
+ 
+        public MyPluginCreationFeature()
+            : base(MyPlugin.MyPluginName)
+        {
+        }
+ 
+        // Properties.
+ 
+        protected override void Initialize()
+        {
+        }
+ 
+        protected override void Refresh()
+        {
+        }
+    }
+}
+</source>
 <p><br /></p>
 <p>It is fairly common to use different tools to perform different functions in the feature. Most tools can be found in the <strong>Tekla.Structures.Plugins.DirectManipulation.Services.Tools</strong> namespace. One such tool is called <strong>PickingTool</strong>, that can be found in the <strong>Picking</strong> sub namespace. This tool as the name suggests is used to pick objects or points within the model. A special aspect about this tool is that there is no public constructor for it. This is due to internal hooking-up of the underlying picker to work properly. To create an instance of a picking tool there is a static factory method called <strong>CreatePickingTool()</strong> in the <strong>Tekla.Structures.Plugins.DirectManipulation.Services.Utilities.ServiceFactory</strong> class that takes an <strong>InputRange</strong> object and <strong>InputTypes</strong> flag as arguments. These can be found in the Picking namespace. The <strong>InputRange</strong> object is constructed using static factory methods from the same class, mainly <strong>InputRange.AtMost(uint inputAmount)</strong>,<strong> InputRange.AtLeast(uint inputAmount)</strong> and <strong>InputRange.Exactly(uint inputAmount)</strong>. There is also a factory method called <strong>InputRange.InRangeOf(uint minAmount, uint maxAmount)</strong> to specify an exact input range for the plugin, for example from 2 to 5. Note, however, that if <strong>minAmount</strong> is greater than <strong>maxAmount</strong>, the method will throw an exception. The <strong>InputRange</strong> object also has two public properties of type <strong>uint</strong> called <strong>Minimum</strong> and <strong>Maximum</strong> which can be used in code to validate the input amount.</p>
 <p>Once the picker has been constructed, the feature can start the picking session with a call to <strong>StartPickingSession()</strong>. This will highlight the mouse cursor in the model to indicate that the picking session is ongoing. Depending on the input amount values given to the <strong>InputRange</strong> object, the picker will keep the session going until the minimum amount of input has been picked and end the session when the maximum amount has been reached. The user can also request to end the session by clicking the middle mouse button. This is called input validation, and the feature can decide whether the picking session can be ended or if there is still input needed.</p>
@@ -28,7 +75,123 @@
 </ul>
 <p>When the <strong>PickingTool</strong> has finished picking the needed amount of input, an event handler for <strong>PickSessionEnded</strong> should be called. At this point it might be necessary to check that the input is still valid. In the upcoming example code we assume for the sake of simplicity that the input is a set of points, and that we only need to check that there are at least the minimum amount of points. To give the plugin the input, the feature must first initialize an input object of type <strong>Tekla.Structures.Model.ComponentInput</strong> and add the picked input to the input object by using one or more of its methods. The full documentation for this type can be found at <a href="https://developer.tekla.com/tekla-structures/api/7/13841">https://developer.tekla.com/tekla-structures/api/7/13841</a>. Once this has been done, the feature needs to only call <strong>CommitComponentInput()</strong> with the input object as the argument. To exemplify this, we'll expand the example previously shown:</p>
 <p><br /></p>
-
+<strong>Example 2</strong>
+<source lang="C#">
+namespace MyPluginFeatures
+{
+    // Any other using directives.
+ 
+    using System;
+    using System.Collections;
+    using System.Collections.Generic;
+    using System.Linq;
+ 
+    using Tekla.Structures.Plugins.DirectManipulation.Core.Features;
+    using Tekla.Structures.Plugins.DirectManipulation.Services.Tools.Picking;
+    using Tekla.Structures.Plugins.DirectManipulation.Services.Utilities;
+ 
+    using MyPluginNamespace;
+ 
+    public sealed class MyPluginCreationFeature : PluginCreationFeatureBase
+    {
+        // Any other private fields.
+ 
+        private readonly List<Point> pickedPoints = new List<Point>();
+        private readonly InputRange inputRange;
+        private PickingTool pickingTool;
+ 
+        public MyPluginCreationFeature()
+            : base(MyPlugin.MyPluginName)
+        {
+            this.inputRange = InputRange.AtMost(2);
+        }
+ 
+        // Properties
+ 
+        protected override void Initialize()
+        {
+            this.DetachHandlers();
+            this.pickingTool?.Dispose();
+ 
+            this.pickingTool = this.CreatePickingTool(this.inputRange, InputTypes.Point);
+            this.AttachHandlers();
+ 
+            this.pickingTool.StartPickingSession("Pick two points.");
+        }
+ 
+        protected override void Refresh()
+        {
+            this.pickedPoints.Clear();
+        }
+ 
+        private void AttachHandlers()
+        {
+            if (this.pickingTool == null)
+            {
+                return;
+            }
+ 
+            this.pickingTool.ObjectPicked += this.OnObjectPicked;
+            this.pickingTool.InputValidationRequested += this.OnInputValidationRequested;
+            this.pickingTool.PickSessionEnded += this.OnPickEnded;
+            this.pickingTool.PickUndone += this.OnPickingUndone;
+        }
+ 
+        private void DetachHandlers()
+        {
+            if (this.pickingTool == null)
+            {
+                return;
+            }
+ 
+            this.pickingTool.ObjectPicked -= this.OnObjectPicked;
+            this.pickingTool.InputValidationRequested -= this.OnInputValidationRequested;
+            this.pickingTool.PickSessionEnded -= this.OnPickEnded;
+            this.pickingTool.PickUndone -= this.OnPickingUndone;
+        }
+ 
+        private void OnObjectPicked(object sender, ToleratedObjectEventArgs eventArgs)
+        {
+            if (!eventArgs.IsValid)
+            {
+                return;
+            }
+ 
+            this.pickedPoints.Add(eventArgs.HitPoint);
+        }
+ 
+        private void OnInputValidationRequested(object sender, InputValidationEventArgs eventArgs)
+        {
+            // This is for simply illustrative purposes. The proper way
+            // to get this same functionality is to set the input range to
+            // be exactly 2. The API takes care to keep the session going
+            // until the minimum amount has been picked.
+ 
+            // NOTE: When the session has been interrupted by the user, setting
+            // the ContinueSession to true has no effect.
+            if (this.pickedPoints.Count < Math.Max(this.inputRange.Minimum, 2))
+            {
+                eventArgs.ContinueSession = true;
+            }
+        }
+ 
+        private void OnPickEnded(object sender, EventArgs eventArgs)
+        {
+            var input = new ComponentInput();
+            input.AddInputPolygon(new Polygon { Points = new ArrayList(this.pickedPoints) });
+            this.CommitComponentInput(input);
+        }
+ 
+        private void OnPickingUndone(object sender, EventArgs eventArgs)
+        {
+            if (this.pickedPoints.Count > 0)
+            {
+                this.pickedPoints.RemoveAt(this.pickedPoints.Count - 1);
+            }
+        }
+    }
+}
+</source>
 <p><br /></p>
 <p>At this point the feature is &quot;on par&quot; with the plugin's own input system. The plugin could be created without the creation feature using the OpenAPI picker tool and normal input method. Now it's time to take it up a level.</p>
 <p>Suppose we are making a plugin to place a beam component into the model. It takes two input points and has a profile attribute. What is wanted is to have a preview of the beam before the second point is picked. To do this we utilize the previously introduced <strong>PreviewRequested</strong> event in the following way.</p>
@@ -50,7 +213,71 @@
 </ul>
 <p>For a beam plugin preview, let's say we know the profile name before hand to be &quot;HEA300&quot;. Now we can make use of the previously mentioned methods and properties:</p>
 <p><br /></p>
-
+<strong>Example 3</strong>
+<source lang="C#">
+namespace MyPluginNamespace
+{
+    // Any using directives.
+ 
+    [Plugin(MyPluginName)]
+    [PluginUserInterface("MyPlugin.MyUserInterface")]
+    public sealed class MyPlugin : PluginBase
+    {
+        // Private fields.
+ 
+        public const string MyPluginName = "MyPluginExample";
+ 
+        public static readonly string DefaultProfileName = "HEA300";
+ 
+        // Constructors, properties and methods.
+    }
+}
+</source>
+<strong>Example 3 continued</strong>
+<source lang="C#">
+namespace MyPluginFeatures
+{
+    // All prior using directives.
+ 
+    public sealed class MyPluginCreationFeature : PluginCreationFeatureBase
+    {
+        // All the code mentioned prior.
+ 
+        private void AttachHandlers()
+        {
+            // ...
+ 
+ 
+            this.pickingTool.PreviewRequested += this.OnPreviewRequested;
+        }
+ 
+        private void DetachHandlers()
+        {
+            // ...
+ 
+ 
+            this.pickingTool.PreviewRequested -= this.OnPreviewRequested;
+        }
+ 
+        private void OnPreviewRequested(object sender, ToleratedObjectEventArgs eventArgs)
+        {
+            this.Graphics.Clear();
+            string profile = MyPlugin.DefaultProfileName;
+ 
+            if (this.pickedPoints.Any())
+            {
+                this.Graphics.DrawProfile(
+                    profile,
+                    new LineSegment(
+                        this.pickedPoints.Last(),
+                        eventArgs.HitPoint),
+                    new Vector(0, 0, -150),          // Offset to place the preview correctly.
+                    90);                             // Rotation of 90 degrees to have the correct orientation in the preview.
+            }
+        }
+    }
+}
+</source>
 <p><br /></p>
 <p>It is possible for the plugin to have a custom-made user interface which is attached to a data object for the plugin. This can affect the attributes of the plugin in a way that the creation feature is affected indirectly. For example, if there is a field in our plugin UI which allows the user to change profile for the beam, the preview of the creation feature should reflect this. However, the connection between the plugin and the feature is just a binding by name. Fortunately, there is a way to pass information from the feature to the plugin and back in a relatively easy way, but this requires more explaining. More information on this in the Communication section.</p>
 <h2>Contextual toolbar</h2>
@@ -79,7 +306,37 @@
 <p>All of these controls are inherited from a single base class called <strong>Tekla.Structures.Plugins.DirectManipulation.Core.ControlBase</strong>. The base class provides access to shared properties of the controls, such as <strong>Tooltip</strong>, <strong>Tag</strong>, <strong>Image</strong> and <strong>Text</strong>. The visibility of the control can also be set using the <strong>Visible</strong> property. It is also possible to add custom properties in the control as an object of type <strong>Dictionary&lt;object, object&gt;</strong> using <strong>CustomProperties</strong> property.</p>
 <p>Now that we are familiar with all the different sorts of controls available to us, let us look at setting up the contextual toolbar in a feature. It is also possible to have backing fields for all controls in the feature class and simply turn off their visibility when they should not be shown. Continuing with the examples from the previous section, instead of&nbsp;starting the picking session at the initialization phase, let us have the session start when a button is clicked on the contextual toolbar:</p>
 <p><br /></p>
-
+<strong>Example 4</strong>
+<source lang="C#">
+namespace MyPluginFeatures
+{
+    // All prior using directives.
+ 
+    using MyPluginNamespace;
+ 
+    public sealed class MyPluginCreationFeature : PluginCreationFeatureBase
+    {
+        // All prior private fields.
+ 
+        private ButtonControl button;  // Backing field for the button.
+ 
+        // All prior Constructor(s) and Properties
+ 
+        protected override void DefineFeatureContextualToolbar(IToolbar toolbar)
+        {
+            this.button = toolbar.CreateButton("Start picking!");
+            button.Tooltip = "Helpful tooltips for everyone!";
+            button.Clicked += (sender, eventArgs) =>
+            {
+                this.pickingTool?.StartPickingSession("Pick two points.");
+            };
+        }
+ 
+        // Rest of the code.
+ 
+    }
+}
+</source>
 <p><br />This is now somewhat more useful, since the feature is now capable of starting multiple picking sessions instead of having to reinitialize the whole feature to start again.</p>
 <h2>Manipulation feature</h2>
 <p>This section will focus on the manipulation feature. Just like a creation feature, a manipulation feature must inherit from a respective base class. In this case that base class is <strong>Tekla.Structures.Plugins.DirectManipulation.Core.Features.PluginManipulationFeatureBase</strong>. Just like with the creation feature, the manipulation feature class is bound to the plugin using the plugin name, and the optional <strong>useFeatureContextualToolBar</strong>&nbsp;can be set to true.</p>
@@ -126,25 +383,604 @@
 <p>The last method mentioned above requires some explaining. Firstly, this is the second way to define the CT in a feature. Secondly, it is worth noting that once the CT is loaded for the individual handle, it is not possible to get the one defined on the feature level back without reinitializing the feature. However, sometimes it is useful to have individual CTs for handles. For example if a corner point of the component requires some special handling. Thirdly, the use of the method is also relatively simple in the sense that the method just needs the handle instance and a delegate similar to <strong>DefineFeatureContextualToolbar()</strong>. To bring all this together, let us look at an example.</p>
 <p>One thing to consider in the next example is input modification. The original input of the plugin is present in the plugin data, but the format is not necessarily ideal. To deal with this issue, we must get and iterate through the input data, and introduce the new data in a parallel iteration. This is essentially boiler plate code, but depending on the input of the plugin, minor changes might need to be made. This example also generalizes the manipulation context for components made up of multiple beams.</p>
 <p><br /></p>
-
+<strong>Example 5</strong>
+<source lang="C#">
+namespace MyPluginFeatures
+{
+    using System.Collections.Generic;
+ 
+    using Core;
+    using Core.Features;
+ 
+    using Tekla.Structures.Model;
+    using MyPluginNamespace;
+ 
+    public class MyPluginManipulationFeature : PluginManipulationFeatureBase
+    {
+        public MyPluginManipulationFeature()
+            : base(MyPlugin.PluginName, useFeatureContextualToolBar: true)
+        {
+        }
+ 
+        protected override void DefineFeatureContextualToolbar(IToolbar toolbar)
+        {
+            var button = toolbar.CreateButton("Hello World!");
+            button.Tooltip = "More helpful tooltips for all!";
+        }
+ 
+        protected override IEnumerable<ManipulationContext> AttachManipulationContexts(Component component)
+        {
+            yield return new MyPluginManipulationContext(component, this);
+        }
+    }
+}
+</source>
+<strong>Example 5 continued</strong>
+<source lang="C#">
+namespace MyPluginFeatures
+{
+    using System.Collections;
+    using System.Collections.Generic;
+    using System.Linq;
+ 
+    using Core;
+    using Core.Features;
+    using Services.Handles;
+    using Services.Tools;
+ 
+    using Geometry3d;
+    using Model;
+ 
+    using HandleLocationType = Services.Handles.HandleLocationType;
+ 
+    public sealed class MyPluginManipulationContext : ManipulationContext
+    {
+        // Private fields
+        private readonly IHandleManager handleManager;
+        private readonly List<PointHandle> pointHandles;
+        private readonly List<LineHandle> lineHandles;
+        private readonly List<DistanceManipulator> manipulators;
+ 
+        // Constructor
+        public MyPluginManipulationContext(Component component, PluginManipulationFeatureBase feature)
+            : base(component, feature)
+        {
+            this.handleManager = this.ParentFeature.HandleManager;
+ 
+            this.pointHandles = this.CreatePointHandles(component);
+            this.lineHandles = this.CreateLineHandles(component);
+            this.manipulators = this.CreateManipulators(component, this.lineHandles);
+ 
+ 
+            this.AttachHandlers();
+            this.manipulators.ForEach(this.AddManipulator);
+        }
+ 
+        // Overrides
+        public override void UpdateContext()
+        {
+            this.UpdatePointHandles(this.Component, this.pointHandles);
+            this.UpdateLineHandles(this.Component, this.lineHandles);
+            this.UpdateDistanceManipulators();
+        }
+ 
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            this.DetachHandlers();
+ 
+            this.pointHandles.ForEach(handle => handle.Dispose());
+            this.lineHandles.ForEach(handle => handle.Dispose());
+ 
+            foreach (var manipulator in this.Manipulators)
+            {
+                manipulator.Dispose();
+            }
+        }
+ 
+        private void AttachHandlers()
+        {
+            this.pointHandles.ForEach(handle =>
+            {
+                handle.DragOngoing += this.OnPointHandleDragOngoing;
+                handle.DragEnded += this.OnPointHandleDragEnded;
+            });
+ 
+            this.lineHandles.ForEach(handle =>
+            {
+                handle.DragOngoing += this.OnLineHandleDragOngoing;
+                handle.DragEnded += this.OnLineHandleDragEnded;
+            });
+ 
+ 
+            this.manipulators.ForEach(manipulator =>
+            {
+                manipulator.MeasureChanged += this.OnMeasureChanged;
+                manipulator.MeasureChangeOngoing += this.OnMeasureChangeOngoing;
+            });
+        }
+ 
+        private void DetachHandlers()
+        {
+            this.pointHandles.ForEach(handle =>
+            {
+                handle.DragOngoing -= this.OnPointHandleDragOngoing;
+                handle.DragEnded -= this.OnPointHandleDragEnded;
+            });
+ 
+            this.lineHandles.ForEach(handle =>
+            {
+                handle.DragOngoing -= this.OnLineHandleDragOngoing;
+                handle.DragEnded -= this.OnLineHandleDragEnded;
+            });
+ 
+ 
+            this.manipulators.ForEach(manipulator =>
+            {
+                manipulator.MeasureChanged -= this.OnMeasureChanged;
+                manipulator.MeasureChangeOngoing -= this.OnMeasureChangeOngoing;
+            });
+        }
+ 
+        // Event handlers
+        private void OnPointHandleDragOngoing(object sender, DragEventArgs eventArgs)
+        {
+            this.DrawGraphics(this.pointHandles.Select(handle => handle.Point).ToList());
+        }
+ 
+        private void OnPointHandleDragEnded(object sender, DragEventArgs eventArgs)
+        {
+            this.ModifyInput(this.pointHandles.Select(handle => handle.Point).ToList());
+        }
+ 
+        private void OnLineHandleDragOngoing(object sender, DragEventArgs eventArgs)
+        {
+            this.DrawGraphics(this.GetLineHandlePoints(this.lineHandles, (LineHandle)sender));
+        }
+ 
+        private void OnLineHandleDragEnded(object sender, DragEventArgs eventArgs)
+        {
+            this.ModifyInput(this.GetLineHandlePoints(this.lineHandles, (LineHandle)sender));
+        }
+ 
+        private void OnMeasureChangeOngoing(object sender, EventArgs eventArgs)
+        {
+            this.DrawGraphics(this.pointHandles.Select(handle => handle.Point).ToList());
+        }
+ 
+        private void OnMeasureChanged(object sender, EventArgs eventArgs)
+        {
+            var distanceManipulator = sender as DistanceManipulator;
+            if (distanceManipulator == null)
+            {
+                return;
+            }
+ 
+            var currentManipulatorIndex = this.manipulators.IndexOf(distanceManipulator);
+            var points = this.manipulators.Select(m => m.Segment.StartPoint).ToList();
+            if (currentManipulatorIndex != this.manipulators.Count - 1)
+            {
+                points[currentManipulatorIndex + 1] = distanceManipulator.Segment.EndPoint;
+            }
+ 
+            points.Add(this.manipulators.Last().Segment.EndPoint);
+            this.ModifyInput(points);
+        }
+ 
+        // Graphics
+        private void DrawGraphics(List<Point> points)
+        {
+            this.Graphics.Clear();
+            var profile = "HEA200";
+ 
+            for (var i = 1; i < points.Count; i++)
+            {
+                var lineSegment = new LineSegment(points[i - 1], points[i]);
+                this.Graphics.DrawProfile(profile, lineSegment, new Vector(0, 0, -100), 90);
+            }
+        }
+ 
+        // Manipulators
+        private List<DistanceManipulator> CreateManipulators(
+            Component component,
+            IReadOnlyList<LineHandle> handles)
+        {
+            var manipulatorList = new List<DistanceManipulator>();
+            var distanceManipulators = handles.Select(
+                    handle => new DistanceManipulator(component, this, handle.Line))
+                .ToList();
+ 
+            manipulatorList.AddRange(distanceManipulators);
+            return manipulatorList;
+        }
+ 
+        private void UpdateDistanceManipulators()
+        {
+            for (var i = 0; i < this.lineHandles.Count; i++)
+            {
+                this.manipulators[i].Segment = this.lineHandles[i].Line;
+            }
+        }
+ 
+        private ArrayList GetCurrentInput(Component component)
+        {
+            var inputArrayList = new ArrayList();
+            var originalInput = component.GetComponentInput();
+ 
+            if (originalInput == null)
+            {
+                return inputArrayList;
+            }
+ 
+            foreach (var inputItem in originalInput)
+            {
+                var item = inputItem as InputItem;
+                if (item == null)
+                {
+                    continue;
+                }
+ 
+                switch (item.GetInputType())
+                {
+                    case InputItem.InputTypeEnum.INPUT_1_POINT:
+                        inputArrayList.Add(item.GetData() as Point);
+                        break;
+ 
+                    case InputItem.InputTypeEnum.INPUT_2_POINTS:
+                        inputArrayList.AddRange(item.GetData() as ArrayList ?? new ArrayList());
+                        break;
+ 
+                    case InputItem.InputTypeEnum.INPUT_POLYGON:
+                        inputArrayList.AddRange(item.GetData() as ArrayList ?? new ArrayList());
+                        break;
+ 
+                    default:
+                        break;
+                }
+            }
+ 
+            return inputArrayList;
+        }
+ 
+        // Handles
+        private List<PointHandle> CreatePointHandles(Component component)
+        {
+            var handles = new List<PointHandle>();
+            var inputArrayList = this.GetCurrentInput(component);
+ 
+            foreach (Point point in inputArrayList)
+            {
+                var handle = this.handleManager.CreatePointHandle(point, HandleLocationType.InputPoint, HandleEffectType.Geometry);
+                this.SetHandleContextualToolbar(handle, t => this.DefinePointHandleContextualToolbar(handle, t));
+                handles.Add(handle);
+            }
+ 
+            return handles;
+        }
+ 
+        private void DefinePointHandleContextualToolbar(PointHandle handle, IToolbar toolbar)
+        {
+            var index = this.pointHandles.IndexOf(handle);
+            toolbar.CreateButton("Success! " + index);
+        }
+ 
+        private void UpdatePointHandles(Component component, List<PointHandle> handles)
+        {
+            var inputArrayList = this.GetCurrentInput(component);
+            var index = 0;
+ 
+            foreach (Point input in inputArrayList)
+            {
+                handles[index].Point = input;
+                index++;
+            }
+        }
+ 
+        private List<LineHandle> CreateLineHandles(Component component)
+        {
+            var handles = new List<LineHandle>();
+            var inputArrayList = this.GetCurrentInput(component);
+ 
+            for (var i = 1; i < inputArrayList.Count; i++)
+            {
+                var lineSegment = new LineSegment((Point)inputArrayList[i - 1], (Point)inputArrayList[i]);
+                var handle = this.handleManager.CreateLineHandle(lineSegment, HandleLocationType.MidPoint, HandleEffectType.Geometry);
+                handles.Add(handle);
+            }
+ 
+            return handles;
+        }
+ 
+        private void UpdateLineHandles(Component component, List<LineHandle> handles)
+        {
+            var inputArrayList = this.GetCurrentInput(component);
+            var index = 0;
+ 
+            for (var i = 1; i < inputArrayList.Count; i++)
+            {
+                var lineSegment = new LineSegment((Point)inputArrayList[i - 1], (Point)inputArrayList[i]);
+                handles[index].Line = lineSegment;
+                index++;
+            }
+        }
+ 
+        private List<Point> GetLineHandlePoints(List<LineHandle> handles, LineHandle handle)
+        {
+            int currentHandleIndex = handles.IndexOf(handle);
+            var points = this.lineHandles.Select(h => h.Line.StartPoint).ToList();
+            if (currentHandleIndex != this.manipulators.Count - 1)
+            {
+                points[currentHandleIndex + 1] = handle.Line.EndPoint;
+            }
+ 
+            points.Add(handles.Last().Line.EndPoint);
+            return points;
+        }
+ 
+        private void ModifyInput(List<Point> points)
+        {
+            this.Graphics.Clear();
+            var originalInput = this.Component.GetComponentInput();
+            if (originalInput == null)
+            {
+                return;
+            }
+ 
+            var input = new ComponentInput();
+            var index = 0;
+            foreach (var inputItem in originalInput)
+            {
+                if (!(inputItem is InputItem item))
+                {
+                    continue;
+                }
+ 
+                switch (item.GetInputType())
+                {
+                    case InputItem.InputTypeEnum.INPUT_1_OBJECT:
+                        input.AddInputObject(item.GetData() as ModelObject);
+                        break;
+ 
+                    case InputItem.InputTypeEnum.INPUT_N_OBJECTS:
+                        input.AddInputObjects(item.GetData() as ArrayList);
+                        break;
+ 
+                    case InputItem.InputTypeEnum.INPUT_1_POINT:
+                        input.AddOneInputPosition(points[index]);
+                        index++;
+                        break;
+ 
+                    case InputItem.InputTypeEnum.INPUT_2_POINTS:
+                        input.AddTwoInputPositions(points[index], points[index + 1]);
+                        index += 2;
+                        break;
+ 
+                    case InputItem.InputTypeEnum.INPUT_POLYGON:
+                        var polygon = new Polygon();
+                        foreach (var point in points)
+                        {
+                            polygon.Points.Add(new Point(point));
+                        }
+ 
+                        input.AddInputPolygon(polygon);
+                        break;
+ 
+                    default:
+                        break;
+                }
+            }
+ 
+            this.ModifyComponentInput(input);
+        }
+    }
+}
+</source>
 <p><br /></p>
 <p>Generally a manipulation context can be relatively large, so for more simplicity and tidiness the code could be arranged into small utility classes or set up in partial classes that separate the boilerplate code from other special handling code.</p>
 <h2>Communication</h2>
 <p>The creation and manipulation feature must at times exchange information with the plugin. The input system introduced so far can only give and modify input data for the plugin, but to exchange information with a feature requires more effort. To start things off, we must first discuss how plugins store their respective data.</p>
 <p>When a plugin is made for Tekla Structures, there is usually some kind of internal information, that is not necessarily exposed through the instance to the system but rather through an external data structure. In our example we could simply call it <strong>PluginData</strong>. The important thing about this data structure is that it is mainly made up of data fields that use the <strong>Tekla.Structures.Plugins.StructuresFieldAttribute</strong> attribute to decorate the data to name the fields. To give an example, let us continue with the example given in earlier sections to present this idea:</p>
 <p><br /></p>
-
+<strong>Example 6</strong>
+<source lang="C#">
+namespace MyPluginNamespace
+{
+    public class PluginData
+    {
+        [StructuresField(PluginPropertyNames.Name)]
+        public string partName;
+ 
+        [StructuresField(PluginPropertyNames.Profile)]
+        public string profile;
+ 
+        [StructuresField(PluginPropertyNames.Offset)]
+        public double offset;
+ 
+        [StructuresField(PluginPropertyNames.Material)]
+        public string material;
+    }
+ 
+    public struct PluginPropertyNames
+    {
+        public const string Name = "name";
+        public const string Profile = "profile";
+        public const string Offset = "offset";
+        public const string Material = "material";
+    }
+}
+</source>
 <p><br /></p>
 <p>This data structure now defines four different named fields for the plugin. On the plugin side the data could be consumed like so:</p>
 <p><br /></p>
-
+<strong>Example 6 continued</strong>
+<source lang="C#">
+namespace MyPluginNamespace
+{
+    // Any using directives.
+ 
+    [Plugin(MyPluginName)]
+    [PluginUserInterface("MyPlugin.MyUserInterface")]
+    public class MyPlugin : PluginBase
+    {
+        // Any other private fields.
+ 
+        private string partName = string.Empty;
+        private string profile = string.Empty;
+        private string material = string.Empty;
+        private double offset = 0.0;
+ 
+        public const string MyPluginName = "MyPluginExample";
+ 
+        // Initialize the Data property in the constructor.
+        public MyPlugin(PluginData data)
+        {
+            this.Data = data;
+        }
+ 
+        // The actual data object.
+        private PluginData Data { get; set; }
+ 
+        public override bool Run(List<InputDefinition> Input)
+        {
+            try
+            {
+                this.GetValuesFromDialog();
+ 
+                // Use the data to make the plugin component.
+            }
+            catch (Exception Exc)
+            {
+                MessageBox.Show(Exc.ToString());
+            }
+ 
+            return true;
+        }
+ 
+        public override List<InputDefinition> DefineInput()
+        {
+            // Define input here.
+        }
+ 
+        // Get the values from the data object here.
+        private void GetValuesFromDialog()
+        {
+            this.partName = Data.partName;
+            this.profile = Data.profile;
+            this.material = Data.material;
+            this.offset = Data.offset;
+ 
+            if (IsDefaultValue(this.partName))
+                this.partName = "TEST";
+            if (IsDefaultValue(this.profile))
+                this.profile = "HEA200";
+            if (IsDefaultValue(this.material))
+                this.material = "STEEL_UNDEFINED";
+            if (IsDefaultValue(this.offset))
+                this.offset = 0;
+        }
+    }
+}
+</source>
 <p><br /></p>
 <p>The important thing to note here is that the plugin is using the data object to set all the necessary private fields to run the <strong>Run()</strong> method properly. Therefore, it should only be necessary to obtain a reference to this data object and run the plugin code again to make the necessary changes. This is, in a nutshell, the crux of the communication flow between the features and the plugin.&nbsp;Let us look at some examples of use to become more familiar with the patterns of communication in the features. In the Contextual toolbar section we introduced the idea of creating controls for the feature. Let us now set up a way for the feature to communicate with the plugin using the contextual toolbar:</p>
 <p><br /></p>
-
+<strong>Example 7</strong>
+<source lang="C#">
+namespace MyPluginFeatures
+{
+    // Any other using directives.
+ 
+    using MyPluginNamespace;
+ 
+    public sealed class MyPluginManipulationFeature : PluginManipulationFeatureBase
+    {
+        // The component offset.
+        private double offset = 0.0;
+ 
+        /// Value box that contains the value of the offset.
+        private ValueBoxControl offsetValueBox;
+ 
+ 
+        // Rest of the class as before.
+ 
+ 
+        protected override void DefineFeatureContextualToolbar(IToolbar toolbar)
+        {
+            this.offsetValueBox = toolbar.CreateValueTextBox();
+            this.offsetValueBox.Tooltip = "Top radius";
+            this.offsetValueBox.Title = "offset=";
+            this.offsetValueBox.StateChanged += (control, eventArgs) =>
+            {
+                this.ModifyAttribute(PropertyNames.Offset, this.offsetValueBox.Value);
+            };
+        }
+ 
+        protected override void Refresh()
+        {
+            this.GetCurrentValues(this.Components.First());
+ 
+            // Rest of the method.
+        }
+ 
+ 
+        // Rest of the class as before
+ 
+        private void GetCurrentValues(Component component)
+        {
+            if (!(component.Select() && component.GetAttribute(PluginPropertyNames.Offset, ref this.offset)))
+            {
+                this.offset = 0.0;
+            }
+ 
+            this.offsetValueBox.Value = this.offset;
+        }
+    }
+}
+</source>
 <p><br /></p>
 <p>Using this same pattern, it is possible to communicate with the plugin data also from the creation feature. For example, at the end of a picking session, the <strong>PickSessionEnded</strong> event is invoked. In the CT control, we can set up a default value which can be modified by the user and which gets set in the data object before committing the input data:</p>
 <p><br /></p>
-
+<strong>Example 8</strong>
+<source lang="C#">
+namespace MyPluginFeatures
+{
+    // Any other using directives.
+ 
+    using System.Collections;
+    using System.Linq;
+ 
+    using MyPluginNamespace;
+ 
+    public sealed class MyPluginCreationFeature : PluginCreationFeatureBase
+    {
+        // Any other private fields.
+ 
+        private readonly InputRange inputRange;
+        private ValueBoxControl offsetValueBox;
+        private PickingTool pickingTool;
+ 
+        public MyPluginCreationFeature()
+            : base(MyPlugin.MyPluginName)
+        {
+            this.inputRange = InputRange.AtMost(2);
+        }
+ 
+        // Constructor and Properties
+ 
+        protected override void DefineFeatureContextualToolbar(IToolbar toolbar)
+        {
+            this.offsetValueBox = toolbar.CreateValueTextBox(0.0);
+        }
+ 
+        private void OnPickEnded(PickingTool sender)
+        {
+            var input = new ComponentInput();
+            input.AddInputPolygon(new Polygon { Points = new ArrayList(this.pickedPoints) });
+            this.Component.SetAttribute(PropertyNames.Offset, this.offsetValueBox.Value);
+            this.CommitComponentInput(input);
+        }
+    }
+}
+</source>
 <p><br /></p>
 <p>With all this, we have a way to convey information from the creation feature to the manipulation feature using the plugin data object. These methods may seem simple but they are powerful tools for creating easy-to-use plugins with DM creation and manipulation features.</p>
